@@ -1,3 +1,4 @@
 videos/
 results/plots/*.png
 results/*.csv
+__pycache__/

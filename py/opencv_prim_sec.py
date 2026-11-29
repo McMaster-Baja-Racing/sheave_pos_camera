@@ -13,8 +13,6 @@ PRIMARY_MAX_GAP_IN = 1.7
 SECONDARY_MIN_GAP_IN = BELT_WIDTH_IN
 MAX_LINE_ANGLE_CHANGE_DEG = 10
 SHEAVE_SEARCH_RADIUS_PX = 50
-
-
 class CVTSheaveTracker:
     def __init__(self, video_path=None):
         if video_path is None:
