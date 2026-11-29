@@ -4,35 +4,14 @@ import cv2
 import numpy as np
 import matplotlib.pyplot as plt
 
+from video import load_frame
+
 from caliper import (
     sample_caliper,
     calculate_profile,
     find_edge_candidates,
     refine_edge_positions,
 )
-
-def load_frame(
-    video_path: str,
-    frame_index: int = 0,
-) -> np.ndarray:
-    """Read a video frame at native resolution."""
-
-    cap = cv2.VideoCapture(video_path)
-
-    try:
-        if not cap.isOpened():
-            raise ValueError(f"Could not open {video_path}")
-
-        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
-        ret, frame = cap.read()
-
-        if not ret:
-            raise ValueError(f"Could not read frame {frame_index}")
-
-        return frame
-
-    finally:
-        cap.release()
         
 def select_line(frame: np.ndarray) -> np.ndarray:
     """Select a reference line using two mouse clicks."""
