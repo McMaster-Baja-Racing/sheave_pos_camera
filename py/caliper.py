@@ -99,8 +99,19 @@ def calculate_profile(
 def find_edge_candidates(
     gradient: np.ndarray,
     max_candidates: int = 5,
+    min_strength: float = 0.0,
+    polarity: int = 0,
 ) -> np.ndarray:
-    """Return local gradient peak indices ranked by absolute strength."""
+    """Return gradient peaks satisfying strength and polarity constraints."""
+
+    if polarity not in (-1, 0, 1):
+        raise ValueError("Polarity must be -1, 0, or 1")
+
+    if not np.isfinite(min_strength) or min_strength < 0:
+        raise ValueError("Minimum strength must be finite and non-negative")
+
+    if max_candidates < 1:
+        raise ValueError("At least one candidate must be requested")
 
     strength = np.abs(gradient)
 
@@ -109,6 +120,40 @@ def find_edge_candidates(
         & (strength[1:-1] >= strength[2:])
     ) + 1
 
+    peaks = peaks[strength[peaks] >= min_strength]
+
+    if polarity != 0:
+        peaks = peaks[gradient[peaks] * polarity > 0]
+
     ranked = peaks[np.argsort(strength[peaks])[::-1]]
 
     return ranked[:max_candidates]
+
+def refine_edge_positions(
+    gradient: np.ndarray,
+    candidates: np.ndarray,
+) -> np.ndarray:
+    """Refine gradient peak indices using quadratic interpolation."""
+
+    strength = np.abs(gradient).astype(np.float64)
+    refined = np.asarray(candidates, dtype=np.float64).copy()
+
+    for i, index in enumerate(candidates):
+        if index <= 0 or index >= len(strength) - 1:
+            continue
+
+        left = strength[index - 1]
+        center = strength[index]
+        right = strength[index + 1]
+
+        denominator = left - 2 * center + right
+
+        if denominator >= -1e-8:
+            continue
+
+        delta = (left - right) / (2 * denominator)
+
+        if abs(delta) <= 0.5:
+            refined[i] += delta
+
+    return refined

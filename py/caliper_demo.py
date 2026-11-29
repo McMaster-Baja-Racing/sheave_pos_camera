@@ -8,8 +8,8 @@ from caliper import (
     sample_caliper,
     calculate_profile,
     find_edge_candidates,
+    refine_edge_positions,
 )
-
 
 def load_frame(
     video_path: str,
@@ -61,6 +61,7 @@ def show_results(
     smoothed,
     gradient,
     candidates,
+    candidate_offsets,
 ):
     """Display the sampled region and detected edge candidates."""
 
@@ -101,8 +102,8 @@ def show_results(
         label="Sampling region",
     )
 
-    for rank, index in enumerate(candidates):
-        candidate = sampled_line + offsets[index] * normal
+    for rank, offset in enumerate(candidate_offsets):
+        candidate = sampled_line + offset * normal
 
         ax.plot(
             candidate[:, 0], candidate[:, 1],
@@ -130,9 +131,9 @@ def show_results(
 
     ax.axhline(0, color="lime")
 
-    for rank, index in enumerate(candidates):
+    for rank, offset in enumerate(candidate_offsets):
         ax.axhline(
-            offsets[index],
+            offset,
             color="red" if rank == 0 else "orange",
             linestyle="--",
         )
@@ -166,9 +167,11 @@ def show_results(
     ax.set_ylabel("Intensity change per pixel")
     ax.grid(alpha=0.2)
 
-    for rank, index in enumerate(candidates):
+    for rank, (index, offset) in enumerate(
+        zip(candidates, candidate_offsets)
+    ):
         ax.annotate(
-            f"#{rank + 1}: {offsets[index]:.0f}px",
+            f"#{rank + 1}: {offset:.2f}px",
             (offsets[index], gradient[index]),
         )
 
@@ -186,6 +189,8 @@ def main():
     parser.add_argument("--samples", type=int, default=100)
     parser.add_argument("--sigma", type=float, default=1.2)
     parser.add_argument("--candidates", type=int, default=5)
+    parser.add_argument("--min-strength", type=float, default=0.0)
+    parser.add_argument("--polarity", type=int, choices=[-1, 0, 1], default=0)
 
     args = parser.parse_args()
 
@@ -218,6 +223,16 @@ def main():
     candidates = find_edge_candidates(
         gradient,
         max_candidates=args.candidates,
+        min_strength=args.min_strength,
+        polarity=args.polarity,
+    )
+    
+    refined = refine_edge_positions(gradient, candidates)
+
+    candidate_offsets = np.interp(
+        refined,
+        np.arange(len(offsets)),
+        offsets,
     )
 
     print(f"Frame: {args.frame}")
@@ -226,10 +241,14 @@ def main():
     if len(candidates) == 0:
         print("No edge candidates found")
 
-    for rank, index in enumerate(candidates, start=1):
+    for rank, (index, offset) in enumerate(
+        zip(candidates, candidate_offsets),
+        start=1,
+    ):
         print(
             f"Candidate {rank}: "
-            f"offset={offsets[index]:.1f}px, "
+            f"integer={offsets[index]:.0f}px, "
+            f"refined={offset:.3f}px, "
             f"gradient={gradient[index]:.2f}"
         )
 
@@ -243,6 +262,7 @@ def main():
         smoothed,
         gradient,
         candidates,
+        candidate_offsets,
     )
 
 if __name__ == "__main__":
