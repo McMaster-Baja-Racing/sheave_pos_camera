@@ -178,18 +178,111 @@ def score_pair(
         - rim_bonus
     )
 
+def select_single_edge(
+    candidates: list[EdgeMeasurement],
+    config: CaliperConfig,
+    min_strength: float,
+) -> EdgeMeasurement | None:
+    eligible = [
+        edge for edge in candidates
+        if abs(edge.gradient) >= min_strength
+        and abs(edge.offset_px) <= 0.5 * config.radius
+    ]
+
+    if len(eligible) != 1:
+        return None
+
+    return eligible[0]
+
+def select_partial(
+    fixed_candidates: list[EdgeMeasurement],
+    movable_candidates: list[EdgeMeasurement],
+    config: ClutchConfig,
+) -> ClutchMeasurement:
+    missing = ClutchMeasurement(
+        fixed=None,
+        movable=None,
+        gap_px=None,
+        segment=None,
+        reason="Missing sheave boundary",
+    )
+
+    if config.partial_min_strength is None:
+        return missing
+
+    if bool(fixed_candidates) == bool(movable_candidates):
+        return missing
+
+    fixed = select_single_edge(
+        fixed_candidates,
+        config.fixed,
+        config.partial_min_strength,
+    )
+
+    movable = select_single_edge(
+        movable_candidates,
+        config.movable,
+        config.partial_min_strength,
+    )
+
+    if fixed is None and movable is None:
+        return missing
+
+    reference_fixed = sampled_segment(
+        np.asarray(config.fixed.line)
+    )
+
+    reference_movable = sampled_segment(
+        np.asarray(config.movable.line)
+    )
+
+    try:
+        previous = gap_segment(
+            reference_fixed,
+            reference_movable,
+        )
+
+        proposed = gap_segment(
+            fixed.line if fixed is not None
+            else reference_fixed,
+            movable.line if movable is not None
+            else reference_movable,
+        )
+    except ValueError:
+        return missing
+
+    if np.dot(
+        previous[1] - previous[0],
+        proposed[1] - proposed[0],
+    ) <= 0:
+        return missing
+
+    role = "fixed" if fixed is not None else "movable"
+
+    logging.debug(
+        "ROI %s: partial tracking (%s boundary only)",
+        config.roi,
+        role,
+    )
+
+    return ClutchMeasurement(
+        fixed=fixed,
+        movable=movable,
+        gap_px=None,
+        segment=None,
+        reason=f"Partial tracking: {role} boundary only",
+    )
+
 def select_pair(
     fixed_candidates: list[EdgeMeasurement],
     movable_candidates: list[EdgeMeasurement],
     config: ClutchConfig,
 ) -> ClutchMeasurement:
     if not fixed_candidates or not movable_candidates:
-        return ClutchMeasurement(
-            fixed=None,
-            movable=None,
-            gap_px=None,
-            segment=None,
-            reason="Missing sheave boundary",
+        return select_partial(
+            fixed_candidates,
+            movable_candidates,
+            config,
         )
 
     reference_fixed = sampled_segment(

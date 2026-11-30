@@ -1,0 +1,77 @@
+{
+    "source_video": "GOPR0890.MP4",
+    "frame_index": 780,
+    "image_size": [2704, 1520],
+    "primary": {
+        "roi": [1587, 350, 2653, 1400],
+        "min_gap_px": 150,
+        "max_gap_px": null,
+        "partial_min_strength": null,
+        "recovery_min_strength": 5.0,
+        "max_gap_change_px": null,
+        "recovery_max_radius": 60,
+        "fixed": {
+            "line": [
+                [1881.448051948052, 1001.1753246753246],
+                [2466.2012987012986, 1064.655844155844]
+            ],
+            "radius": 25,
+            "num_samples": 100,
+            "sigma": 1.2,
+            "min_strength": 2.5,
+            "polarity": 1,
+            "max_candidates": 5
+        },
+        "movable": {
+            "line": [
+                [1869.2402597402597, 656.9155844155844],
+                [2405.1623376623374, 674.0064935064935]
+            ],
+            "radius": 25,
+            "num_samples": 100,
+            "sigma": 1.2,
+            "min_strength": 2.5,
+            "polarity": -1,
+            "max_candidates": 5
+        }
+    },
+    "secondary": {
+        "roi": [0, 300, 1117, 1250],
+        "min_gap_px": 100,
+        "partial_min_strength": null,
+        "recovery_min_strength": 5.0,
+        "max_gap_px": null,
+        "max_gap_change_px": null,
+        "recovery_max_radius": 60,
+        "fixed": {
+            "line": [
+                [72.65483870967745, 554.5591397849463],
+                [604.7408602150538, 620.3225806451613]
+            ],
+            "radius": 25,
+            "num_samples": 100,
+            "sigma": 1.2,
+            "min_strength": 2.5,
+            "polarity": -1,
+            "max_candidates": 5,
+            "rim_weight": 0.75,
+            "rim_min_width_px": 3.0,
+            "rim_max_width_px": 20.0
+        },
+        "movable": {
+            "line": [
+                [63.08924731182799, 792.5032258064516],
+                [656.1559139784947, 842.7225806451613]
+            ],
+            "radius": 25,
+            "num_samples": 100,
+            "sigma": 1.2,
+            "min_strength": 2.5,
+            "polarity": 1,
+            "max_candidates": 5,
+            "rim_weight": 0.75,
+            "rim_min_width_px": 3.0,
+            "rim_max_width_px": 20.0
+        }
+    }
+}

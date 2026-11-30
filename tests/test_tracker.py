@@ -240,3 +240,44 @@ def test_weak_rim_does_not_override_strong_edge():
     )
 
     assert result.movable is strong
+
+def test_partial_tracking_disabled():
+    config = make_clutch()
+
+    fixed = make_candidate(config.fixed, 2, 20)
+
+    result = select_pair([fixed], [], config)
+
+    assert result.fixed is None
+    assert result.gap_px is None
+
+
+def test_partial_tracking_rejects_ambiguity():
+    config = make_clutch()
+    config.partial_min_strength = 5
+
+    candidates = [
+        make_candidate(config.fixed, 2, 20),
+        make_candidate(config.fixed, 4, 18),
+    ]
+
+    result = select_pair(candidates, [], config)
+
+    assert result.fixed is None
+    assert result.movable is None
+    assert result.gap_px is None
+
+
+def test_partial_tracking_preserves_joint_constraints():
+    config = make_clutch()
+    config.partial_min_strength = 5
+    config.max_gap_change_px = 5
+
+    fixed = make_candidate(config.fixed, 12, 40)
+    movable = make_candidate(config.movable, -12, -40)
+
+    result = select_pair([fixed], [movable], config)
+
+    assert result.fixed is None
+    assert result.movable is None
+    assert result.gap_px is None

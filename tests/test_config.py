@@ -133,3 +133,59 @@ def test_invalid_rim_parameters():
 
     with pytest.raises(ValueError):
         validate_config(config)
+
+def test_partial_tracking_roundtrip(tmp_path):
+    config = make_config()
+    config.primary.partial_min_strength = 5.0
+
+    path = tmp_path / "setup.json"
+
+    save_config(config, path)
+    restored = load_config(path)
+
+    assert restored == config
+
+
+def test_invalid_partial_tracking_threshold():
+    config = make_config()
+    config.primary.partial_min_strength = -1
+
+    with pytest.raises(ValueError):
+        validate_config(config)
+
+def test_recovery_config_roundtrip(tmp_path):
+    config = make_config()
+    config.primary.recovery_max_radius = 60
+
+    path = tmp_path / "setup.json"
+
+    save_config(config, path)
+    restored = load_config(path)
+
+    assert restored == config
+
+
+def test_invalid_recovery_radius():
+    config = make_config()
+    config.primary.recovery_max_radius = 10
+
+    with pytest.raises(ValueError):
+        validate_config(config)
+
+def test_recovery_strength_roundtrip(tmp_path):
+    config = make_config()
+    config.primary.recovery_min_strength = 7.0
+
+    path = tmp_path / "setup.json"
+
+    save_config(config, path)
+
+    assert load_config(path) == config
+
+
+def test_invalid_recovery_strength():
+    config = make_config()
+    config.primary.recovery_min_strength = -1
+
+    with pytest.raises(ValueError):
+        validate_config(config)

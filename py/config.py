@@ -27,6 +27,9 @@ class ClutchConfig:
     min_gap_px: float | None = None
     max_gap_px: float | None = None
     max_gap_change_px: float | None = None
+    partial_min_strength: float | None = None
+    recovery_max_radius: int | None = None
+    recovery_min_strength: float = 5.0
 
 
 @dataclass
@@ -45,7 +48,7 @@ def validate_config(config: TrackerConfig) -> None:
 
     for clutch in (config.primary, config.secondary):
         x1, y1, x2, y2 = clutch.roi
-        
+                
         for limit in (
             clutch.min_gap_px,
             clutch.max_gap_px,
@@ -55,6 +58,12 @@ def validate_config(config: TrackerConfig) -> None:
                 not np.isfinite(limit) or limit < 0
             ):
                 raise ValueError("Invalid clutch gap constraint")
+        
+        if clutch.partial_min_strength is not None and (
+            not np.isfinite(clutch.partial_min_strength)
+            or clutch.partial_min_strength <= 0
+        ):
+            raise ValueError("Invalid partial tracking threshold")
 
         if clutch.max_gap_px == 0:
             raise ValueError("Maximum gap must be positive")
@@ -65,6 +74,23 @@ def validate_config(config: TrackerConfig) -> None:
             and clutch.min_gap_px > clutch.max_gap_px
         ):
             raise ValueError("Minimum gap exceeds maximum gap")
+        
+        if clutch.recovery_max_radius is not None:
+            if (
+                not isinstance(clutch.recovery_max_radius, int)
+                or isinstance(clutch.recovery_max_radius, bool)
+                or clutch.recovery_max_radius < max(
+                    clutch.fixed.radius,
+                    clutch.movable.radius,
+                )
+            ):
+                raise ValueError("Invalid recovery radius")
+
+        if (
+            not np.isfinite(clutch.recovery_min_strength)
+            or clutch.recovery_min_strength < 0
+        ):
+            raise ValueError("Invalid recovery strength threshold")
 
         if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
             raise ValueError("Invalid clutch ROI")
@@ -150,6 +176,15 @@ def load_config(path: str | Path) -> TrackerConfig:
             max_gap_px=clutch_data.get("max_gap_px"),
             max_gap_change_px=clutch_data.get(
                 "max_gap_change_px"
+            ),
+            partial_min_strength=clutch_data.get(
+                "partial_min_strength"
+            ),
+            recovery_max_radius=clutch_data.get(
+                "recovery_max_radius"
+            ),
+            recovery_min_strength=clutch_data.get(
+                "recovery_min_strength", 5.0
             ),
         )
 

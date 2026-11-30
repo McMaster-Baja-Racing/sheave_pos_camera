@@ -21,6 +21,7 @@ from tracker import (
     EdgeMeasurement,
     ClutchMeasurement,
     measure_frame,
+    measure_clutch,
 )
 
 def advance_edge(
@@ -47,23 +48,25 @@ def advance_clutch(
     config: ClutchConfig,
     measurement: ClutchMeasurement,
 ) -> ClutchConfig:
-    if (
-        measurement.gap_px is None
-        or measurement.fixed is None
-        or measurement.movable is None
-    ):
-        return config
+    fixed = config.fixed
+    movable = config.movable
+
+    if measurement.fixed is not None:
+        fixed = advance_edge(
+            fixed,
+            measurement.fixed,
+        )
+
+    if measurement.movable is not None:
+        movable = advance_edge(
+            movable,
+            measurement.movable,
+        )
 
     return replace(
         config,
-        fixed=advance_edge(
-            config.fixed,
-            measurement.fixed,
-        ),
-        movable=advance_edge(
-            config.movable,
-            measurement.movable,
-        ),
+        fixed=fixed,
+        movable=movable,
     )
     
 def advance_state(
@@ -102,6 +105,119 @@ def advance_state(
 
     return updated, blocked
 
+def recover_clutch(
+    frame: np.ndarray,
+    state: TrackerConfig,
+    name: str,
+) -> ClutchMeasurement | None:
+    clutch = getattr(state, name)
+    max_radius = clutch.recovery_max_radius
+
+    if max_radius is None:
+        return None
+
+    gray = cv2.cvtColor(
+        frame, cv2.COLOR_BGR2GRAY
+    ).astype(np.float32)
+
+    for fraction in (0.5, 1.0):
+        fixed_radius = int(np.ceil(
+            clutch.fixed.radius
+            + fraction * (
+                max_radius - clutch.fixed.radius
+            )
+        ))
+
+        movable_radius = int(np.ceil(
+            clutch.movable.radius
+            + fraction * (
+                max_radius - clutch.movable.radius
+            )
+        ))
+
+        if (
+            fixed_radius == clutch.fixed.radius
+            and movable_radius == clutch.movable.radius
+        ):
+            continue
+
+        search = replace(
+            clutch,
+            fixed=replace(
+                clutch.fixed,
+                radius=fixed_radius,
+                min_strength=max(
+                    clutch.fixed.min_strength,
+                    clutch.recovery_min_strength,
+                ),
+            ),
+            movable=replace(
+                clutch.movable,
+                radius=movable_radius,
+                min_strength=max(
+                    clutch.movable.min_strength,
+                    clutch.recovery_min_strength,
+                ),
+            ),
+            partial_min_strength=None,
+        )
+        candidate = replace(
+            state,
+            **{name: search},
+        )
+
+        try:
+            validate_config(candidate)
+        except ValueError as error:
+            logging.debug(
+                "%s recovery search blocked: %s",
+                name,
+                error,
+            )
+            continue
+
+        logging.debug(
+            "%s recovery attempt: fixed radius=%d, "
+            "movable radius=%d",
+            name,
+            fixed_radius,
+            movable_radius,
+        )
+
+        result = measure_clutch(gray, search)
+
+        if result.gap_px is None:
+            continue
+
+        proposed = advance_clutch(clutch, result)
+
+        try:
+            validate_config(
+                replace(state, **{name: proposed})
+            )
+        except ValueError as error:
+            logging.debug(
+                "%s recovery update blocked: %s",
+                name,
+                error,
+            )
+            continue
+
+        logging.info(
+            "%s recovered: gap=%.3f, "
+            "fixed radius=%d, movable radius=%d",
+            name,
+            result.gap_px,
+            fixed_radius,
+            movable_radius,
+        )
+
+        return result
+
+    logging.debug("%s recovery unsuccessful", name)
+
+    return None
+
 def track_step(
     frame: np.ndarray,
     state: TrackerConfig,
@@ -111,6 +227,24 @@ def track_step(
     list[str],
 ]:
     measurements = measure_frame(frame, state)
+
+    for name in ("primary", "secondary"):
+        result = measurements[name]
+
+        if result.gap_px is not None:
+            continue
+
+        if result.reason != "Missing sheave boundary":
+            continue
+
+        recovered = recover_clutch(
+            frame,
+            state,
+            name,
+        )
+
+        if recovered is not None:
+            measurements[name] = recovered
 
     next_state, blocked = advance_state(
         state,
@@ -173,11 +307,14 @@ def draw_preview(
                 3,
             )
 
-        label = (
-            f"{name}: {result.gap_px:.2f} px"
-            if result.gap_px is not None
-            else f"{name}: LOST"
-        )
+        if result.gap_px is not None:
+            label = f"{name}: {result.gap_px:.2f} px"
+        elif result.fixed is not None:
+            label = f"{name}: FIXED ONLY"
+        elif result.movable is not None:
+            label = f"{name}: MOVABLE ONLY"
+        else:
+            label = f"{name}: LOST"
 
         cv2.putText(
             preview,
@@ -206,7 +343,7 @@ def draw_preview(
         fy=0.5,
         interpolation=cv2.INTER_AREA,
     )
-
+    
 def track_video(
     video_path: str,
     config: TrackerConfig,
