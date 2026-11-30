@@ -172,3 +172,71 @@ def test_reject_excessive_gap_change():
     assert result.movable is None
 
     assert result.reason == "No admissible candidate pair"
+
+def test_rim_scoring_rejects_competing_edge():
+    gray = np.full(
+        (200, 200), 30, dtype=np.float32
+    )
+
+    gray[64:72] = 180
+    gray[80:130] = 200
+
+    config = make_clutch()
+
+    config.fixed.line = [
+        [30, 79],
+        [170, 79],
+    ]
+
+    config.fixed.radius = 25
+
+    baseline = measure_clutch(gray, config)
+
+    assert baseline.fixed is not None
+
+    assert np.isclose(
+        baseline.fixed.line[:, 1].mean(),
+        79.5,
+        atol=0.5,
+    )
+
+    config.fixed.rim_weight = 0.75
+    config.fixed.rim_min_width_px = 3
+    config.fixed.rim_max_width_px = 12
+
+    result = measure_clutch(gray, config)
+
+    assert result.fixed is not None
+
+    assert np.isclose(
+        result.fixed.line[:, 1].mean(),
+        63.5,
+        atol=0.5,
+    )
+
+    assert result.fixed.rim_score > 0.9
+
+    assert np.isclose(
+        result.gap_px, 66, atol=0.5
+    )
+
+def test_weak_rim_does_not_override_strong_edge():
+    config = make_clutch()
+    config.movable.radius = 25
+    config.movable.rim_weight = 0.75
+
+    fixed = make_candidate(config.fixed, 0, 25)
+
+    strong = make_candidate(config.movable, -1, -25)
+    strong.rim_score = 0.045
+
+    weak = make_candidate(config.movable, -9, -2.5)
+    weak.rim_score = 0.707
+
+    result = select_pair(
+        [fixed],
+        [strong, weak],
+        config,
+    )
+
+    assert result.movable is strong

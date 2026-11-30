@@ -14,6 +14,9 @@ class CaliperConfig:
     min_strength: float = 0.0
     polarity: int = 0
     max_candidates: int = 5
+    rim_weight: float = 0.0
+    rim_min_width_px: float = 3.0
+    rim_max_width_px: float = 20.0
 
 
 @dataclass
@@ -83,6 +86,16 @@ def validate_config(config: TrackerConfig) -> None:
                 or edge.max_candidates < 1
             ):
                 raise ValueError("Invalid caliper parameters")
+        
+            if (
+                not np.isfinite(edge.rim_weight)
+                or edge.rim_weight < 0
+                or not np.isfinite(edge.rim_min_width_px)
+                or not np.isfinite(edge.rim_max_width_px)
+                or edge.rim_min_width_px <= 0
+                or edge.rim_max_width_px < edge.rim_min_width_px
+            ):
+                raise ValueError("Invalid rim appearance parameters")
 
             start, end = line
             direction = end - start

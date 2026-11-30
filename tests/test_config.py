@@ -110,3 +110,26 @@ def test_invalid_gap_constraints():
 
     with pytest.raises(ValueError):
         validate_config(config)
+
+def test_rim_parameters_roundtrip(tmp_path):
+    config = make_config()
+
+    config.secondary.fixed.rim_weight = 0.75
+    config.secondary.fixed.rim_min_width_px = 4
+    config.secondary.fixed.rim_max_width_px = 24
+
+    path = tmp_path / "setup.json"
+
+    save_config(config, path)
+    restored = load_config(path)
+
+    assert restored == config
+
+def test_invalid_rim_parameters():
+    config = make_config()
+
+    config.primary.fixed.rim_min_width_px = 20
+    config.primary.fixed.rim_max_width_px = 5
+
+    with pytest.raises(ValueError):
+        validate_config(config)

@@ -157,3 +157,49 @@ def refine_edge_positions(
             refined[i] += delta
 
     return refined
+
+def rim_evidence(
+    gradient: np.ndarray,
+    index: int,
+    min_width_px: float = 3.0,
+    max_width_px: float = 20.0,
+) -> float | None:
+    strength = abs(float(gradient[index]))
+    polarity = int(np.sign(gradient[index]))
+
+    if strength == 0:
+        return None
+
+    partners = find_edge_candidates(
+        gradient,
+        max_candidates=len(gradient),
+        polarity=-polarity,
+    )
+
+    best = None
+
+    for partner in partners:
+        distance = polarity * (partner - index)
+
+        if not min_width_px <= distance <= max_width_px:
+            continue
+
+        partner_strength = abs(float(gradient[partner]))
+
+        score = (
+            min(strength, partner_strength)
+            / max(strength, partner_strength)
+        )
+
+        if best is None or score > best:
+            best = score
+
+    if best is not None:
+        return best
+
+    search_end = index + polarity * max_width_px
+
+    if not 1 <= search_end <= len(gradient) - 2:
+        return None
+
+    return 0.0

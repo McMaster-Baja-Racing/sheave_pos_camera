@@ -15,6 +15,7 @@ from caliper import (
     calculate_profile,
     find_edge_candidates,
     refine_edge_positions,
+    rim_evidence,
 )
 
 from config import (
@@ -30,6 +31,7 @@ class EdgeMeasurement:
     offset_px: float
     gradient: float
     candidate_count: int
+    rim_score: float | None = None
 
 @dataclass
 class ClutchMeasurement:
@@ -89,18 +91,38 @@ def measure_edge_candidates(
 
     reference = sampled_segment(line)
 
-    return [
-        EdgeMeasurement(
-            line=reference + offset * normal,
-            offset_px=float(offset),
-            gradient=float(gradient[index]),
-            candidate_count=len(candidates),
+    results = []
+
+    for index, offset in zip(candidates, candidate_offsets):
+        score = None
+
+        if config.rim_weight > 0:
+            score = rim_evidence(
+                gradient,
+                int(index),
+                config.rim_min_width_px,
+                config.rim_max_width_px,
+            )
+
+        results.append(
+            EdgeMeasurement(
+                line=reference + offset * normal,
+                offset_px=float(offset),
+                gradient=float(gradient[index]),
+                candidate_count=len(candidates),
+                rim_score=score,
+            )
         )
-        for index, offset in zip(
-            candidates, candidate_offsets
+
+        logging.debug(
+            "Candidate: offset=%+.3f gradient=%.3f rim=%s",
+            offset,
+            gradient[index],
+            score,
         )
-    ]
-    
+
+    return results
+        
 def score_pair(
     fixed: EdgeMeasurement,
     movable: EdgeMeasurement,
@@ -127,11 +149,40 @@ def score_pair(
     gap_cost = (
         (gap_px - predicted_gap) / gap_scale
     ) ** 2
+    
+    fixed_rim = (
+        fixed.rim_score
+        if fixed.rim_score is not None
+        else 0.0
+    )
+
+    movable_rim = (
+        movable.rim_score
+        if movable.rim_score is not None
+        else 0.0
+    )
+
+    rim_bonus = (
+        config.fixed.rim_weight
+        * fixed_rim
+        * abs(fixed.gradient) / fixed_max_strength
+        + config.movable.rim_weight
+        * movable_rim
+        * abs(movable.gradient) / movable_max_strength
+    )
 
     return (
         position_cost
         + 0.25 * gradient_cost
         + gap_cost
+        - rim_bonus
+    )
+
+    return (
+        position_cost
+        + 0.25 * gradient_cost
+        + gap_cost
+        + rim_cost
     )
     
 def select_pair(
@@ -434,7 +485,8 @@ def main():
                 f"{role}: "
                 f"offset={edge.offset_px:.3f}px, "
                 f"gradient={edge.gradient:.2f}, "
-                f"candidates={edge.candidate_count}"
+                f"candidates={edge.candidate_count},"
+                f"rim={edge.rim_score}"
             )
 
         if result.gap_px is None:
