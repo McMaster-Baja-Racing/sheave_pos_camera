@@ -178,13 +178,6 @@ def score_pair(
         - rim_bonus
     )
 
-    return (
-        position_cost
-        + 0.25 * gradient_cost
-        + gap_cost
-        + rim_cost
-    )
-    
 def select_pair(
     fixed_candidates: list[EdgeMeasurement],
     movable_candidates: list[EdgeMeasurement],
