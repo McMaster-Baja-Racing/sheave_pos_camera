@@ -5,6 +5,11 @@ import cv2
 import numpy as np
 import matplotlib.pyplot as plt
 
+import logging
+
+from geometry import gap_segment
+from video import load_frame
+
 from caliper import (
     sample_caliper,
     calculate_profile,
@@ -19,17 +24,12 @@ from config import (
     load_config,
 )
 
-from geometry import gap_segment
-from video import load_frame
-
-
 @dataclass
 class EdgeMeasurement:
     line: np.ndarray
     offset_px: float
     gradient: float
     candidate_count: int
-
 
 @dataclass
 class ClutchMeasurement:
@@ -39,11 +39,21 @@ class ClutchMeasurement:
     segment: tuple[np.ndarray, np.ndarray] | None
     reason: str | None = None
     
-def measure_edge(
+def sampled_segment(line: np.ndarray) -> np.ndarray:
+    start, end = line
+    direction = end - start
+
+    return np.array([
+        start + 0.1 * direction,
+        start + 0.9 * direction,
+    ])
+
+
+def measure_edge_candidates(
     gray: np.ndarray,
     config: CaliperConfig,
     origin: np.ndarray,
-) -> EdgeMeasurement | None:
+) -> list[EdgeMeasurement]:
     line = np.asarray(config.line, dtype=np.float64)
     local_line = line - origin
 
@@ -66,9 +76,6 @@ def measure_edge(
         polarity=config.polarity,
     )
 
-    if len(candidates) == 0:
-        return None
-
     refined = refine_edge_positions(
         gradient,
         candidates,
@@ -80,25 +87,202 @@ def measure_edge(
         offsets,
     )
 
-    offset = float(candidate_offsets[0])
+    reference = sampled_segment(line)
 
-    start, end = line
-    direction = end - start
+    return [
+        EdgeMeasurement(
+            line=reference + offset * normal,
+            offset_px=float(offset),
+            gradient=float(gradient[index]),
+            candidate_count=len(candidates),
+        )
+        for index, offset in zip(
+            candidates, candidate_offsets
+        )
+    ]
+    
+def score_pair(
+    fixed: EdgeMeasurement,
+    movable: EdgeMeasurement,
+    gap_px: float,
+    predicted_gap: float,
+    config: ClutchConfig,
+    fixed_max_strength: float,
+    movable_max_strength: float,
+) -> float:
+    position_cost = (
+        (fixed.offset_px / config.fixed.radius) ** 2
+        + (movable.offset_px / config.movable.radius) ** 2
+    )
 
-    sampled_line = np.array([
-        start + 0.1 * direction,
-        start + 0.9 * direction,
-    ])
+    gradient_cost = (
+        1 - abs(fixed.gradient) / fixed_max_strength
+        + 1 - abs(movable.gradient) / movable_max_strength
+    )
 
-    detected_line = sampled_line + offset * normal
+    gap_scale = (
+        config.fixed.radius + config.movable.radius
+    )
 
-    return EdgeMeasurement(
-        line=detected_line,
-        offset_px=offset,
-        gradient=float(gradient[candidates[0]]),
-        candidate_count=len(candidates),
+    gap_cost = (
+        (gap_px - predicted_gap) / gap_scale
+    ) ** 2
+
+    return (
+        position_cost
+        + 0.25 * gradient_cost
+        + gap_cost
     )
     
+def select_pair(
+    fixed_candidates: list[EdgeMeasurement],
+    movable_candidates: list[EdgeMeasurement],
+    config: ClutchConfig,
+) -> ClutchMeasurement:
+    if not fixed_candidates or not movable_candidates:
+        return ClutchMeasurement(
+            fixed=None,
+            movable=None,
+            gap_px=None,
+            segment=None,
+            reason="Missing sheave boundary",
+        )
+
+    reference_fixed = sampled_segment(
+        np.asarray(config.fixed.line)
+    )
+
+    reference_movable = sampled_segment(
+        np.asarray(config.movable.line)
+    )
+
+    try:
+        predicted_segment = gap_segment(
+            reference_fixed,
+            reference_movable,
+        )
+    except ValueError as error:
+        return ClutchMeasurement(
+            fixed=None,
+            movable=None,
+            gap_px=None,
+            segment=None,
+            reason=str(error),
+        )
+
+    expected_direction = (
+        predicted_segment[1] - predicted_segment[0]
+    )
+
+    predicted_gap = float(
+        np.linalg.norm(expected_direction)
+    )
+
+    fixed_max_strength = max(
+        max(abs(edge.gradient) for edge in fixed_candidates),
+        1e-8,
+    )
+
+    movable_max_strength = max(
+        max(abs(edge.gradient) for edge in movable_candidates),
+        1e-8,
+    )
+
+    best_cost = float("inf")
+    best_result = None
+
+    logging.debug(
+        "ROI %s: predicted gap=%.3f, candidate pairs=%d",
+        config.roi,
+        predicted_gap,
+        len(fixed_candidates) * len(movable_candidates),
+    )
+
+    for fixed in fixed_candidates:
+        for movable in movable_candidates:
+            try:
+                segment = gap_segment(
+                    fixed.line,
+                    movable.line,
+                )
+            except ValueError:
+                continue
+
+            displacement = segment[1] - segment[0]
+
+            if np.dot(displacement, expected_direction) <= 0:
+                continue
+
+            gap_px = float(np.linalg.norm(displacement))
+
+            if (
+                config.min_gap_px is not None
+                and gap_px < config.min_gap_px
+            ):
+                continue
+
+            if (
+                config.max_gap_px is not None
+                and gap_px > config.max_gap_px
+            ):
+                continue
+
+            if (
+                config.max_gap_change_px is not None
+                and abs(gap_px - predicted_gap)
+                > config.max_gap_change_px
+            ):
+                continue
+
+            cost = score_pair(
+                fixed,
+                movable,
+                gap_px,
+                predicted_gap,
+                config,
+                fixed_max_strength,
+                movable_max_strength,
+            )
+
+            logging.debug(
+                "Pair: fixed=%+.3f movable=%+.3f "
+                "gap=%.3f cost=%.4f",
+                fixed.offset_px,
+                movable.offset_px,
+                gap_px,
+                cost,
+            )
+
+            if cost < best_cost:
+                best_cost = cost
+
+                best_result = ClutchMeasurement(
+                    fixed=fixed,
+                    movable=movable,
+                    gap_px=gap_px,
+                    segment=segment,
+                )
+
+    if best_result is None:
+        return ClutchMeasurement(
+            fixed=None,
+            movable=None,
+            gap_px=None,
+            segment=None,
+            reason="No admissible candidate pair",
+        )
+
+    logging.debug(
+        "Selected pair: fixed=%+.3f movable=%+.3f "
+        "gap=%.3f cost=%.4f",
+        best_result.fixed.offset_px,
+        best_result.movable.offset_px,
+        best_result.gap_px,
+        best_cost,
+    )
+
+    return best_result
+
 def measure_clutch(
     gray: np.ndarray,
     config: ClutchConfig,
@@ -108,58 +292,22 @@ def measure_clutch(
     cropped = gray[y1:y2, x1:x2]
     origin = np.array([x1, y1])
 
-    fixed = measure_edge(
-        cropped, config.fixed, origin
+    fixed_candidates = measure_edge_candidates(
+        cropped,
+        config.fixed,
+        origin,
     )
 
-    movable = measure_edge(
-        cropped, config.movable, origin
+    movable_candidates = measure_edge_candidates(
+        cropped,
+        config.movable,
+        origin,
     )
 
-    if fixed is None or movable is None:
-        return ClutchMeasurement(
-            fixed=fixed,
-            movable=movable,
-            gap_px=None,
-            segment=None,
-            reason="Missing sheave boundary",
-        )
-
-    try:
-        segment = gap_segment(
-            fixed.line,
-            movable.line,
-        )
-    except ValueError as error:
-        return ClutchMeasurement(
-            fixed=fixed,
-            movable=movable,
-            gap_px=None,
-            segment=None,
-            reason=str(error),
-        )
-
-    displacement = segment[1] - segment[0]
-
-    expected_direction = (
-        np.mean(config.movable.line, axis=0)
-        - np.mean(config.fixed.line, axis=0)
-    )
-
-    if np.dot(displacement, expected_direction) <= 0:
-        return ClutchMeasurement(
-            fixed=fixed,
-            movable=movable,
-            gap_px=None,
-            segment=None,
-            reason="Invalid sheave ordering",
-        )
-
-    return ClutchMeasurement(
-        fixed=fixed,
-        movable=movable,
-        gap_px=float(np.linalg.norm(displacement)),
-        segment=segment,
+    return select_pair(
+        fixed_candidates,
+        movable_candidates,
+        config,
     )
     
 def measure_frame(

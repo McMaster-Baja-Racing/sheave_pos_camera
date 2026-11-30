@@ -248,6 +248,8 @@ def track_video(
 
             if not ret:
                 break
+            
+            logging.debug("Frame %d", frame_index)
 
             measurements, next_state, blocked = (
                 track_step(frame, state)
@@ -341,6 +343,9 @@ def plot_history(
     plt.show()
     
 def setup_logging(debug: bool = False):
+    logging.getLogger("matplotlib").setLevel(logging.WARNING)
+    logging.getLogger("PIL").setLevel(logging.WARNING)
+    
     log_dir = Path("results/logs")
     log_dir.mkdir(parents=True, exist_ok=True)
 

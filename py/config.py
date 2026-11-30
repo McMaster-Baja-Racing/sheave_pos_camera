@@ -21,6 +21,9 @@ class ClutchConfig:
     roi: list[int]
     fixed: CaliperConfig
     movable: CaliperConfig
+    min_gap_px: float | None = None
+    max_gap_px: float | None = None
+    max_gap_change_px: float | None = None
 
 
 @dataclass
@@ -39,6 +42,26 @@ def validate_config(config: TrackerConfig) -> None:
 
     for clutch in (config.primary, config.secondary):
         x1, y1, x2, y2 = clutch.roi
+        
+        for limit in (
+            clutch.min_gap_px,
+            clutch.max_gap_px,
+            clutch.max_gap_change_px,
+        ):
+            if limit is not None and (
+                not np.isfinite(limit) or limit < 0
+            ):
+                raise ValueError("Invalid clutch gap constraint")
+
+        if clutch.max_gap_px == 0:
+            raise ValueError("Maximum gap must be positive")
+
+        if (
+            clutch.min_gap_px is not None
+            and clutch.max_gap_px is not None
+            and clutch.min_gap_px > clutch.max_gap_px
+        ):
+            raise ValueError("Minimum gap exceeds maximum gap")
 
         if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
             raise ValueError("Invalid clutch ROI")
@@ -110,6 +133,11 @@ def load_config(path: str | Path) -> TrackerConfig:
             roi=clutch_data["roi"],
             fixed=CaliperConfig(**clutch_data["fixed"]),
             movable=CaliperConfig(**clutch_data["movable"]),
+            min_gap_px=clutch_data.get("min_gap_px"),
+            max_gap_px=clutch_data.get("max_gap_px"),
+            max_gap_change_px=clutch_data.get(
+                "max_gap_change_px"
+            ),
         )
 
     config = TrackerConfig(

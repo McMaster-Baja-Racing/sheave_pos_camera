@@ -86,3 +86,27 @@ def test_independent_caliper_parameters(tmp_path):
     assert restored.primary.movable.polarity == 1
     assert restored.secondary.fixed.min_strength == 6.0
     assert restored.secondary.movable.min_strength == 0.0
+    
+def test_gap_constraints_roundtrip(tmp_path):
+    config = make_config()
+
+    config.primary.min_gap_px = 50
+    config.primary.max_gap_px = 200
+    config.primary.max_gap_change_px = 15
+
+    path = tmp_path / "setup.json"
+
+    save_config(config, path)
+    restored = load_config(path)
+
+    assert restored == config
+
+
+def test_invalid_gap_constraints():
+    config = make_config()
+
+    config.primary.min_gap_px = 200
+    config.primary.max_gap_px = 100
+
+    with pytest.raises(ValueError):
+        validate_config(config)
