@@ -9,6 +9,8 @@ import logging
 from pathlib import Path
 from datetime import datetime
 
+from export import export_csv
+
 from config import (
     CaliperConfig,
     ClutchConfig,
@@ -511,6 +513,7 @@ def main():
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--no-plot", action="store_true")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--csv", type=Path)
 
     args = parser.parse_args()
 
@@ -549,6 +552,10 @@ def main():
             f"{name}: {valid}/{len(history)} "
             f"available measurements"
         )
+        
+    if args.csv is not None:
+        export_csv(args.csv, fps, history)
+        logging.info(f"Measurements exported to {args.csv}")
 
     if not args.no_plot:
         plot_history(fps, history)
