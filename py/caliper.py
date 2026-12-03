@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+from dataclasses import dataclass
 
 def sample_caliper(
     gray: np.ndarray,
@@ -203,3 +204,191 @@ def rim_evidence(
         return None
 
     return 0.0
+
+@dataclass
+class BoundaryFit:
+    line: np.ndarray
+    offset_px: float
+    angle_change_deg: float
+    inlier_fraction: float
+    rms_error_px: float
+
+
+def fit_caliper_boundary(
+    offsets: np.ndarray,
+    patch: np.ndarray,
+    line: np.ndarray,
+    seed_offset: float,
+    polarity: int,
+    sigma: float = 1.2,
+    min_strength: float = 2.5,
+    search_radius: float = 12.0,
+    residual_tolerance: float = 1.5,
+    min_inlier_fraction: float = 0.6,
+) -> BoundaryFit | None:
+    offsets = np.asarray(offsets, dtype=np.float64)
+    patch = np.asarray(patch, dtype=np.float32)
+    line = np.asarray(line, dtype=np.float64)
+
+    if (
+        offsets.ndim != 1
+        or patch.ndim != 2
+        or patch.shape[0] != len(offsets)
+        or len(offsets) < 3
+        or patch.shape[1] < 3
+        or line.shape != (2, 2)
+        or not np.isfinite(offsets).all()
+        or not np.isfinite(patch).all()
+        or not np.isfinite(line).all()
+        or not np.all(np.diff(offsets) > 0)
+    ):
+        raise ValueError("Invalid boundary fitting inputs")
+
+    if (
+        polarity not in (-1, 1)
+        or not np.isfinite(seed_offset)
+        or not np.isfinite(sigma)
+        or sigma <= 0
+        or not np.isfinite(min_strength)
+        or min_strength < 0
+        or not np.isfinite(search_radius)
+        or search_radius <= 0
+        or not np.isfinite(residual_tolerance)
+        or residual_tolerance <= 0
+        or not 0 < min_inlier_fraction <= 1
+    ):
+        raise ValueError("Invalid boundary fitting parameters")
+
+    direction = line[1] - line[0]
+    length = np.linalg.norm(direction)
+
+    if length < 5:
+        raise ValueError("Reference line is too short")
+
+    tangent = direction / length
+    normal = np.array([-tangent[1], tangent[0]])
+    center = line.mean(axis=0)
+
+    stations = np.linspace(
+        -0.4, 0.4, patch.shape[1]
+    ) * length
+
+    smoothed = cv2.GaussianBlur(
+        patch,
+        (1, 0),
+        sigmaX=sigma,
+        sigmaY=sigma,
+    )
+
+    gradients = np.gradient(smoothed, axis=0)
+
+    positions = []
+    displacements = []
+
+    for j, station in enumerate(stations):
+        gradient = gradients[:, j]
+
+        candidates = find_edge_candidates(
+            gradient,
+            max_candidates=len(offsets),
+            min_strength=min_strength,
+            polarity=polarity,
+        )
+
+        refined = refine_edge_positions(
+            gradient, candidates
+        )
+
+        local_offsets = np.interp(
+            refined,
+            np.arange(len(offsets)),
+            offsets,
+        )
+
+        distances = np.abs(
+            local_offsets - seed_offset
+        )
+
+        eligible = np.flatnonzero(
+            distances <= search_radius
+        )
+
+        if len(eligible) == 0:
+            continue
+
+        best = eligible[
+            np.argmin(distances[eligible])
+        ]
+
+        positions.append(station)
+        displacements.append(local_offsets[best])
+
+    s = np.asarray(positions)
+    d = np.asarray(displacements)
+
+    required = max(
+        3,
+        int(np.ceil(
+            min_inlier_fraction * len(stations)
+        )),
+    )
+
+    if len(s) < required:
+        return None
+
+    i, j = np.triu_indices(len(s), k=1)
+
+    slope = np.median(
+        (d[j] - d[i]) / (s[j] - s[i])
+    )
+
+    intercept = np.median(d - slope * s)
+
+    inliers = (
+        np.abs(d - (slope * s + intercept))
+        <= residual_tolerance
+    )
+
+    if inliers.sum() < required:
+        return None
+
+    slope, intercept = np.polyfit(
+        s[inliers],
+        d[inliers],
+        1,
+    )
+
+    residuals = d - (slope * s + intercept)
+
+    inliers = (
+        np.abs(residuals) <= residual_tolerance
+    )
+
+    if inliers.sum() < required:
+        return None
+
+    if np.ptp(s[inliers]) < 0.7 * np.ptp(stations):
+        return None
+
+    endpoints = stations[[0, -1]]
+
+    fitted_line = (
+        center
+        + endpoints[:, None] * tangent
+        + (slope * endpoints + intercept)[:, None]
+        * normal
+    )
+
+    return BoundaryFit(
+        line=fitted_line,
+        offset_px=float(intercept),
+        angle_change_deg=float(
+            np.degrees(np.arctan(slope))
+        ),
+        inlier_fraction=float(
+            inliers.sum() / len(stations)
+        ),
+        rms_error_px=float(
+            np.sqrt(np.mean(residuals[inliers] ** 2))
+        ),
+    )

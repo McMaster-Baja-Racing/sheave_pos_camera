@@ -281,3 +281,123 @@ def test_partial_tracking_preserves_joint_constraints():
     assert result.fixed is None
     assert result.movable is None
     assert result.gap_px is None
+    
+def make_sloped_boundary(polarity=1):
+    config = make_clutch().fixed
+
+    y, x = np.indices((200, 200))
+
+    edge = 72 + np.tan(
+        np.radians(4)
+    ) * (x - 100)
+
+    gray = 30 + 170 * np.clip(
+        y - edge + 0.5, 0, 1
+    )
+
+    if polarity == -1:
+        gray = 230 - gray
+
+    origin = np.array([10, 20])
+
+    return gray[20:180, 10:190], config, origin
+
+
+def test_orientation_disabled():
+    gray, config, origin = make_sloped_boundary()
+
+    candidates = measure_edge_candidates(
+        gray, config, origin
+    )
+
+    assert candidates
+
+    result = candidates[0]
+
+    assert result.angle_change_deg is None
+
+    assert np.isclose(
+        result.line[0, 1],
+        result.line[1, 1],
+    )
+
+
+def test_orientation_refines_boundary():
+    gray, config, origin = make_sloped_boundary()
+
+    config.orientation_max_change_deg = 6.0
+
+    candidates = measure_edge_candidates(
+        gray, config, origin
+    )
+
+    assert candidates
+
+    result = candidates[0]
+
+    assert result.angle_change_deg is not None
+
+    assert np.isclose(
+        result.angle_change_deg, 4, atol=0.3
+    )
+
+    assert np.isclose(
+        result.offset_px, 4, atol=0.2
+    )
+
+    x = np.array([44, 156])
+
+    expected = np.column_stack([
+        x,
+        72 + np.tan(np.radians(4)) * (x - 100),
+    ])
+
+    assert np.allclose(
+        result.line, expected, atol=0.4
+    )
+
+
+def test_orientation_falls_back_when_angle_exceeds_limit():
+    gray, config, origin = make_sloped_boundary()
+
+    baseline = measure_edge_candidates(
+        gray, config, origin
+    )[0]
+
+    config.orientation_max_change_deg = 1.0
+
+    result = measure_edge_candidates(
+        gray, config, origin
+    )[0]
+
+    assert result.angle_change_deg is None
+
+    assert np.allclose(
+        result.line, baseline.line
+    )
+
+    assert result.offset_px == baseline.offset_px
+
+
+def test_orientation_infers_candidate_polarity():
+    gray, config, origin = make_sloped_boundary(
+        polarity=-1
+    )
+
+    config.polarity = 0
+    config.orientation_max_change_deg = 6.0
+
+    candidates = measure_edge_candidates(
+        gray, config, origin
+    )
+
+    assert candidates
+
+    result = candidates[0]
+
+    assert result.gradient < 0
+    assert result.angle_change_deg is not None
+
+    assert np.isclose(
+        result.angle_change_deg, 4, atol=0.3
+    )

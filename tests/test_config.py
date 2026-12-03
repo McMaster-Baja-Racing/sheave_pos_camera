@@ -189,3 +189,23 @@ def test_invalid_recovery_strength():
 
     with pytest.raises(ValueError):
         validate_config(config)
+    
+def test_orientation_config_roundtrip(tmp_path):
+    config = make_config()
+
+    config.primary.fixed.orientation_max_change_deg = 6.0
+
+    path = tmp_path / "setup.json"
+
+    save_config(config, path)
+
+    assert load_config(path) == config
+
+
+def test_invalid_orientation_limit():
+    config = make_config()
+
+    config.primary.fixed.orientation_max_change_deg = -1
+
+    with pytest.raises(ValueError):
+        validate_config(config)

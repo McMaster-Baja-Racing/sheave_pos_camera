@@ -17,6 +17,7 @@ class CaliperConfig:
     rim_weight: float = 0.0
     rim_min_width_px: float = 3.0
     rim_max_width_px: float = 20.0
+    orientation_max_change_deg: float | None = None
 
 
 @dataclass
@@ -122,6 +123,12 @@ def validate_config(config: TrackerConfig) -> None:
                 or edge.rim_max_width_px < edge.rim_min_width_px
             ):
                 raise ValueError("Invalid rim appearance parameters")
+            
+            if edge.orientation_max_change_deg is not None and (
+                not np.isfinite(edge.orientation_max_change_deg)
+                or not 0 < edge.orientation_max_change_deg < 90
+            ):
+                raise ValueError("Invalid orientation limit")
 
             start, end = line
             direction = end - start

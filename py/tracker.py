@@ -16,6 +16,7 @@ from caliper import (
     find_edge_candidates,
     refine_edge_positions,
     rim_evidence,
+    fit_caliper_boundary,
 )
 
 from config import (
@@ -32,6 +33,7 @@ class EdgeMeasurement:
     gradient: float
     candidate_count: int
     rim_score: float | None = None
+    angle_change_deg: float | None = None
 
 @dataclass
 class ClutchMeasurement:
@@ -104,19 +106,61 @@ def measure_edge_candidates(
                 config.rim_max_width_px,
             )
 
+        boundary = reference + offset * normal
+        measured_offset = float(offset)
+        angle_change = None
+
+        if config.orientation_max_change_deg is not None:
+            fit = fit_caliper_boundary(
+                offsets,
+                patch,
+                line,
+                seed_offset=float(offset),
+                polarity=int(np.sign(gradient[index])),
+                sigma=config.sigma,
+                min_strength=config.min_strength,
+            )
+
+            if fit is not None:
+                endpoint_offsets = (
+                    fit.line - line.mean(axis=0)
+                ) @ normal
+
+                if (
+                    abs(fit.angle_change_deg)
+                    <= config.orientation_max_change_deg
+                    and abs(fit.offset_px - offset) <= 3.0
+                    and np.all(
+                        np.abs(endpoint_offsets)
+                        <= config.radius
+                    )
+                ):
+                    boundary = fit.line
+                    measured_offset = fit.offset_px
+                    angle_change = fit.angle_change_deg
+
+                    logging.debug(
+                        "Boundary fit: angle=%+.3f "
+                        "inliers=%.3f rms=%.3f",
+                        angle_change,
+                        fit.inlier_fraction,
+                        fit.rms_error_px,
+                    )
+
         results.append(
             EdgeMeasurement(
-                line=reference + offset * normal,
-                offset_px=float(offset),
+                line=boundary,
+                offset_px=measured_offset,
                 gradient=float(gradient[index]),
                 candidate_count=len(candidates),
                 rim_score=score,
+                angle_change_deg=angle_change,
             )
         )
 
         logging.debug(
             "Candidate: offset=%+.3f gradient=%.3f rim=%s",
-            offset,
+            measured_offset,
             gradient[index],
             score,
         )

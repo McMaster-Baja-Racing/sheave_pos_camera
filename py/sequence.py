@@ -27,17 +27,38 @@ from tracker import (
 def advance_edge(
     config: CaliperConfig,
     measurement: EdgeMeasurement,
+    allow_rotation: bool = True,
 ) -> CaliperConfig:
     reference = np.asarray(
         config.line, dtype=np.float64
     )
 
-    displacement = (
-        measurement.line.mean(axis=0)
-        - reference.mean(axis=0)
-    )
+    center = measurement.line.mean(axis=0)
+
+    displacement = center - reference.mean(axis=0)
 
     updated_line = reference + displacement
+
+    angle = measurement.angle_change_deg
+    limit = config.orientation_max_change_deg
+
+    if (
+        allow_rotation
+        and limit is not None
+        and angle is not None
+        and np.isfinite(angle)
+        and abs(angle) <= limit
+    ):
+        theta = np.radians(angle)
+
+        rotation = np.array([
+            [np.cos(theta), -np.sin(theta)],
+            [np.sin(theta), np.cos(theta)],
+        ])
+
+        centered = reference - reference.mean(axis=0)
+
+        updated_line = center + centered @ rotation.T
 
     return replace(
         config,
@@ -51,16 +72,20 @@ def advance_clutch(
     fixed = config.fixed
     movable = config.movable
 
+    allow_rotation = measurement.gap_px is not None
+
     if measurement.fixed is not None:
         fixed = advance_edge(
             fixed,
             measurement.fixed,
+            allow_rotation=allow_rotation,
         )
 
     if measurement.movable is not None:
         movable = advance_edge(
             movable,
             measurement.movable,
+            allow_rotation=allow_rotation,
         )
 
     return replace(

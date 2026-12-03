@@ -1,5 +1,7 @@
 from dataclasses import replace
 import pytest
+from sequence import track_step, advance_edge
+from tracker import EdgeMeasurement
 
 import numpy as np
 
@@ -8,9 +10,6 @@ from config import (
     ClutchConfig,
     TrackerConfig,
 )
-
-from sequence import track_step
-
 
 def make_clutch():
     return ClutchConfig(
@@ -326,3 +325,124 @@ def test_recovery_rejects_weak_boundaries(
         assert np.isclose(result.gap_px, 60, atol=0.1)
     else:
         assert next_state.primary == state.primary
+        
+@pytest.mark.parametrize(
+    "angle, limit, allow_rotation, expected",
+    [
+        (2, 3, True, 2),
+        (None, 3, True, 0),
+        (8, 3, True, 0),
+        (2, None, True, 0),
+        (2, 3, False, 0),
+    ],
+)
+def test_reference_rotation(
+    angle, limit, allow_rotation, expected
+):
+    config = make_clutch().fixed
+    config.orientation_max_change_deg = limit
+
+    theta = np.radians(angle or 0)
+
+    direction = np.array([
+        np.cos(theta),
+        np.sin(theta),
+    ])
+
+    center = np.array([100., 72.])
+
+    measurement = EdgeMeasurement(
+        line=center + np.array(
+            [[-56.], [56.]]
+        ) * direction,
+        offset_px=4,
+        gradient=20,
+        candidate_count=1,
+        angle_change_deg=angle,
+    )
+
+    updated = advance_edge(
+        config,
+        measurement,
+        allow_rotation=allow_rotation,
+    )
+
+    line = np.asarray(updated.line)
+
+    vector = line[1] - line[0]
+
+    measured_angle = np.degrees(
+        np.arctan2(vector[1], vector[0])
+    )
+
+    assert np.isclose(measured_angle, expected)
+    assert np.isclose(np.linalg.norm(vector), 140)
+    assert np.allclose(line.mean(axis=0), center)
+
+    assert config.line == [
+        [30, 68], [170, 68]
+    ]
+
+
+def make_rotated_frame(angle_deg):
+    y, x = np.indices((200, 200))
+
+    theta = np.radians(angle_deg)
+
+    distance = (
+        (y - 100) * np.cos(theta)
+        - (x - 100) * np.sin(theta)
+    )
+
+    gray = 30 + 170 * np.clip(
+        30.5 - np.abs(distance),
+        0,
+        1,
+    )
+
+    return np.repeat(
+        gray.astype(np.uint8)[:, :, None],
+        3,
+        axis=2,
+    )
+
+
+def test_tracking_follows_rotation():
+    state = make_setup()
+
+    state.primary.fixed.orientation_max_change_deg = 3
+    state.primary.movable.orientation_max_change_deg = 3
+
+    for angle in (0, 2, 4, 6, 8):
+        measurements, state, blocked = track_step(
+            make_rotated_frame(angle),
+            state,
+        )
+
+        result = measurements["primary"]
+
+        assert result.gap_px is not None
+        assert not blocked
+
+        assert np.isclose(
+            result.gap_px, 60, atol=0.5
+        )
+
+        for edge in (
+            state.primary.fixed,
+            state.primary.movable,
+        ):
+            line = np.asarray(edge.line)
+            vector = line[1] - line[0]
+
+            measured_angle = np.degrees(
+                np.arctan2(vector[1], vector[0])
+            )
+
+            assert np.isclose(
+                measured_angle, angle, atol=0.4
+            )
+
+            assert np.isclose(
+                np.linalg.norm(vector), 140
+            )
