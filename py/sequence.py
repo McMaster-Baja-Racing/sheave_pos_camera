@@ -17,6 +17,7 @@ from config import (
     TrackerConfig,
     load_config,
     validate_config,
+    save_config
 )
 
 from tracker import (
@@ -351,8 +352,10 @@ def track_video(
     config: TrackerConfig,
     max_frames: int | None = None,
     preview: bool = False,
+    record_path: Path | None = None,
 ):
     cap = cv2.VideoCapture(video_path)
+    writer = None
 
     state = config
     history = []
@@ -420,7 +423,7 @@ def track_video(
                     f"{', '.join(blocked)}"
                 )
 
-            if preview:
+            if preview or record_path is not None:
                 display = draw_preview(
                     frame,
                     state,
@@ -428,10 +431,29 @@ def track_video(
                     frame_index,
                 )
 
-                cv2.imshow("CVT Tracker", display)
+                if record_path is not None:
+                    if writer is None:
+                        height, width = display.shape[:2]
 
-                if cv2.waitKey(1) & 0xFF == ord("q"):
-                    break
+                        writer = cv2.VideoWriter(
+                            str(record_path),
+                            cv2.VideoWriter_fourcc(*"mp4v"),
+                            fps,
+                            (width, height),
+                        )
+
+                        if not writer.isOpened():
+                            raise ValueError(
+                                "Could not open recording writer"
+                            )
+
+                    writer.write(display)
+
+                if preview:
+                    cv2.imshow("CVT Tracker", display)
+
+                    if cv2.waitKey(1) & 0xFF == ord("q"):
+                        break
 
             state = next_state
             frame_index += 1
@@ -447,12 +469,17 @@ def track_video(
     finally:
         cap.release()
 
+        if writer is not None:
+            writer.release()
+
         if preview:
             cv2.destroyAllWindows()
             
 def plot_history(
     fps: float,
     history: np.ndarray,
+    output_path: Path,
+    show: bool = True,
 ) -> None:
     time = history[:, 0] / fps
 
@@ -478,18 +505,22 @@ def plot_history(
     ax.legend()
     ax.grid(alpha=0.3)
 
-    plt.tight_layout()
-    plt.show()
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=160)
+
+    if show:
+        plt.show()
+
+    plt.close(fig)
     
-def setup_logging(debug: bool = False):
+def setup_logging(
+    run_dir: Path,
+    debug: bool = False,
+):
     logging.getLogger("matplotlib").setLevel(logging.WARNING)
     logging.getLogger("PIL").setLevel(logging.WARNING)
-    
-    log_dir = Path("results/logs")
-    log_dir.mkdir(parents=True, exist_ok=True)
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = log_dir / f"tracking_{timestamp}.log"
+    log_path = run_dir / "tracking.log"
 
     logging.basicConfig(
         level=logging.DEBUG if debug else logging.INFO,
@@ -514,6 +545,7 @@ def main():
     parser.add_argument("--no-plot", action="store_true")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--csv", type=Path)
+    parser.add_argument("--record", action="store_true")
 
     args = parser.parse_args()
 
@@ -523,9 +555,17 @@ def main():
     ):
         parser.error("Max frames must be positive")
         
-    setup_logging(args.debug)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    video_name = Path(args.video).stem
+
+    run_dir = Path("results/runs") / f"{video_name}_{timestamp}"
+    run_dir.mkdir(parents=True, exist_ok=False)
+
+    setup_logging(run_dir, args.debug)
 
     config = load_config(args.config)
+    
+    save_config(config, run_dir / "config.json")
     
     logging.info(f"Video: {args.video}")
     logging.info(f"Configuration: {args.config}")
@@ -538,6 +578,10 @@ def main():
         config,
         max_frames=args.max_frames,
         preview=args.preview,
+        record_path=(
+            run_dir / "tracking.mp4"
+            if args.record else None
+        ),
     )
 
     for name, column in (
@@ -553,12 +597,24 @@ def main():
             f"available measurements"
         )
         
+    csv_path = run_dir / "measurements.csv"
+    plot_path = run_dir / "sheave_gaps.png"
+
+    export_csv(csv_path, fps, history)
+    logging.info(f"Measurements exported to {csv_path}")
+
     if args.csv is not None:
         export_csv(args.csv, fps, history)
-        logging.info(f"Measurements exported to {args.csv}")
+        logging.info(f"Additional CSV exported to {args.csv}")
 
-    if not args.no_plot:
-        plot_history(fps, history)
+    logging.info(f"Results directory: {run_dir}")
+
+    plot_history(
+        fps,
+        history,
+        plot_path,
+        show=not args.no_plot,
+    )
 
 
 if __name__ == "__main__":
