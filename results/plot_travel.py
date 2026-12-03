@@ -1,81 +1,98 @@
 import csv
-import sys
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
+
 import matplotlib.pyplot as plt
 
-FRAME_RATE_FPS = 60.0
-REQUIRED_COLUMNS = {"frame_index", "primary_gap_in", "secondary_gap_in"}
 
+def load_gaps(csv_path: Path):
+    with csv_path.open(
+        newline="", encoding="utf-8-sig"
+    ) as file:
+        reader = csv.DictReader(file)
+        columns = set(reader.fieldnames or [])
 
-def load_gaps(csv_path):
-    with csv_path.open("r", newline="", encoding="utf-8-sig") as input_file:
-        reader = csv.DictReader(input_file)
-        missing_columns = REQUIRED_COLUMNS - set(reader.fieldnames or ())
-        if missing_columns:
-            missing = ", ".join(sorted(missing_columns))
-            raise ValueError(f"missing required columns: {missing}")
+        if {"primary_gap_px", "secondary_gap_px"} <= columns:
+            unit = "px"
+        elif {"primary_gap_in", "secondary_gap_in"} <= columns:
+            unit = "in"
+        else:
+            raise ValueError("Missing gap columns")
 
-        rows = []
+        times = []
+        primary = []
+        secondary = []
+
         for row in reader:
-            try:
-                frame_index = int(row["frame_index"])
-                primary_gap = float(row["primary_gap_in"])
-                secondary_gap = float(row["secondary_gap_in"])
-            except (TypeError, ValueError) as error:
-                raise ValueError(f"invalid measurement at CSV line {reader.line_num}") from error
-            rows.append((frame_index, primary_gap, secondary_gap))
+            if "time_s" in columns:
+                time = float(row["time_s"])
+            else:
+                time = int(row["frame_index"]) / 60.0
 
-    if not rows:
-        raise ValueError("no measurements found")
+            times.append(time)
+            primary.append(float(row[f"primary_gap_{unit}"]))
+            secondary.append(float(row[f"secondary_gap_{unit}"]))
 
-    times = [frame_index / FRAME_RATE_FPS for frame_index, _, _ in rows]
-    primary_gaps = [primary_gap for _, primary_gap, _ in rows]
-    secondary_gaps = [secondary_gap for _, _, secondary_gap in rows]
-    return times, primary_gaps, secondary_gaps
+    if not times:
+        raise ValueError("No measurements found")
+
+    return times, primary, secondary, unit
 
 
-def plot_csv(csv_path, plots_dir):
-    times, primary_gaps, secondary_gaps = load_gaps(csv_path)
-    figure, axis = plt.subplots(figsize=(11, 6), layout="constrained")
-    axis.plot(times, primary_gaps, label="Primary", linewidth=1.2)
-    axis.plot(times, secondary_gaps, label="Secondary", linewidth=1.2)
-    axis.set_title(f"Sheave Travel for: {csv_path.stem}")
-    axis.set_xlabel("Time (seconds)")
-    axis.set_ylabel("Sheave Travel (inches)")
-    axis.grid(True, alpha=0.3)
-    axis.legend()
+def plot_csv(csv_path: Path, plots_dir: Path):
+    times, primary, secondary, unit = load_gaps(csv_path)
 
+    fig, ax = plt.subplots(figsize=(12, 6))
+
+    ax.plot(
+        times, primary,
+        color="red",
+        label="Primary gap",
+    )
+
+    ax.plot(
+        times, secondary,
+        color="deepskyblue",
+        label="Secondary gap",
+    )
+
+    ax.set_xlabel("Video time (s)")
+    ax.set_ylabel(f"Sheave gap ({unit})")
+    ax.set_title(f"CVT sheave gaps: {csv_path.stem}")
+    ax.grid(alpha=0.3)
+    ax.legend()
+
+    fig.tight_layout()
+
+    plots_dir.mkdir(parents=True, exist_ok=True)
     output_path = plots_dir / f"{csv_path.stem}_travel.png"
-    figure.savefig(output_path, dpi=160)
-    plt.close(figure)
+
+    fig.savefig(output_path, dpi=160)
+    plt.close(fig)
+
     return output_path
 
 
 def main():
     results_dir = Path(__file__).resolve().parent
     plots_dir = results_dir / "plots"
-    csv_files = sorted(results_dir.glob("*.csv"))
-    if not csv_files:
-        print(f"No CSV files found in {results_dir}")
-        return 0
 
-    plots_dir.mkdir(parents=True, exist_ok=True)
-    generated = 0
+    csv_files = sorted(results_dir.glob("*.csv"))
+
+    if not csv_files:
+        print("No CSV files found")
+        return
+
     for csv_path in csv_files:
         try:
             output_path = plot_csv(csv_path, plots_dir)
-        except (OSError, ValueError) as error:
+            print(f"Saved {output_path}")
+        except (OSError, ValueError, KeyError) as error:
             print(f"Skipping {csv_path.name}: {error}")
-            continue
-        print(f"Saved {output_path}")
-        generated += 1
-
-    return 0 if generated else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
